@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { createClient } from '@libsql/client'
 import schema from '../scripts/lib/schema.js'
 import migrations from '../scripts/lib/migrations.js'
+import retry from '../scripts/lib/deploy-retry.js'
 
 if (!process.env.PORKEX_MIGRATION_TEST_DIR) {
   const directory = mkdtempSync(join(tmpdir(), 'porkex-migration-'))
@@ -164,3 +165,57 @@ try {
 } finally {
   intermediate.close()
 }
+
+const config = {
+  url: `file:${join(process.env.PORKEX_MIGRATION_TEST_DIR, 'retry.db').replace(/\\/g, '/')}`,
+  intMode: 'bigint'
+}
+const previous = createClient(config)
+try {
+  await schema.initializeDatabase(previous, {
+    schemaPath: resolve('prisma/migrations/002_language/schema.prisma')
+  })
+  await migrations.createLedger(previous, migrations.loadMigrations().slice(0, 2))
+  await previous.execute(
+    "INSERT INTO User (name,email,password) VALUES ('Owner','retry@example.test','hash')"
+  )
+} finally {
+  previous.close()
+}
+const connections = new Set()
+const result = await retry.withDatabaseRetry('Migration', config, async db => {
+  connections.add(db)
+  if (connections.size === 1) throw new TypeError('fetch failed')
+  if (connections.size === 2) {
+    const transaction = db.transaction.bind(db)
+    db.transaction = async mode => {
+      const tx = await transaction(mode)
+      const commit = tx.commit.bind(tx)
+      tx.commit = async () => {
+        await commit()
+        throw new TypeError('fetch failed', {
+          cause: Object.assign(new Error('disconnected'), { code: 'UND_ERR_SOCKET' })
+        })
+      }
+      return tx
+    }
+  }
+  return migrations.migrateDatabase(db)
+})
+assert.equal(connections.size, 3)
+assert.equal(result.applied, 0)
+let attempts = 0
+await assert.rejects(
+  retry.withDatabaseRetry('Validation', config, async db => {
+    attempts++
+    await schema.checkDatabaseSchema(db)
+    assert.equal((await db.execute('SELECT timeZone FROM User')).rows[0].timeZone, 'America/Lima')
+    assert.equal((await migrations.readLedger(db)).length, 3)
+    throw new Error('checksum mismatch')
+  }),
+  /checksum mismatch/
+)
+assert.equal(attempts, 1)
+console.log(
+  'PASS connection loss before migration and after commit preserves data and applies the change once'
+)

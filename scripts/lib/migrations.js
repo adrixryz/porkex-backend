@@ -132,6 +132,10 @@ async function migrateDatabase(client) {
       !sameSchema(semantic(live), semantic(versions[count]))
     )
       throw new Error('The database schema or recorded state has drifted; migration refused.')
+    if (count === migrations.length) {
+      await transaction.commit()
+      return { applied: 0, total: count }
+    }
     if (!applied) await transaction.execute(ledgerSql)
     for (let index = count; index < migrations.length; index++) {
       const migration = migrations[index]
@@ -156,7 +160,8 @@ async function migrateDatabase(client) {
     await transaction.commit()
     return { applied: migrations.length - count, total: migrations.length }
   } catch (error) {
-    await transaction.rollback()
+    // A broken transport may also reject rollback. Preserve the original cause.
+    await transaction.rollback().catch(() => {})
     throw error
   } finally {
     transaction.close()
