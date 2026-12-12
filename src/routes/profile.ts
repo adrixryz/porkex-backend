@@ -1,3 +1,4 @@
+import { isTimeZone } from '../lib/dates'
 import { acceptFinancialEdit } from '../lib/financialEdits'
 import bcrypt from 'bcryptjs'
 import { AuthRequest, generateToken } from '../middleware/auth'
@@ -43,6 +44,7 @@ profileRouter.put('/profile', async (req: AuthRequest, res) => {
     firstDayOfWeek?: string
     decimalSeparator?: string
     language?: string
+    timeZone?: string
   } = {}
 
   // Every field is optional, so the client can update one without sending the others.
@@ -85,6 +87,11 @@ profileRouter.put('/profile', async (req: AuthRequest, res) => {
       return res.status(400).json({ error: 'Decimal separator must be "." or ",".' })
     }
     data.decimalSeparator = req.body.decimalSeparator
+  }
+
+  if (req.body?.timeZone !== undefined) {
+    if (!isTimeZone(req.body.timeZone)) return res.status(400).json({ error: 'Invalid time zone.' })
+    data.timeZone = req.body.timeZone
   }
 
   if (req.body?.language !== undefined) {

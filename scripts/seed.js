@@ -248,7 +248,9 @@ function buildBudgets(categoriesByName) {
     { name: 'Food', period: 'WEEK', amount: 90 },
     { name: 'Transport', period: 'WEEK', amount: 35 },
     { name: 'Food', period: 'YEAR', amount: 5000 },
-    { name: 'Transport', period: 'YEAR', amount: 1800 }
+    { name: 'Transport', period: 'YEAR', amount: 1800 },
+    { name: 'Food', period: 'DAY', amount: 18 },
+    { name: 'Transport', period: 'DAY', amount: 8 }
   ].map(b => ({
     categoryId: categoriesByName[b.name].id,
     period: b.period,
@@ -634,7 +636,8 @@ async function seedAccount(db, user, startDate, day) {
     data: [
       { period: 'WEEK', amount: 3000 },
       { period: 'MONTH', amount: 12000 },
-      { period: 'YEAR', amount: 100000 }
+      { period: 'YEAR', amount: 100000 },
+      { period: 'DAY', amount: 800 }
     ].map(row => ({
       ...row,
       userId: user.id,
@@ -766,6 +769,7 @@ async function main() {
             email: CONFIG.email,
             password,
             sessionVersion: 0,
+            timeZone: CONFIG.timeZone,
             currency: CONFIG.currency
           }
         })
@@ -785,7 +789,7 @@ async function main() {
       `  ${result.rules} rules: all frequencies, both types, paused and next-only edits/skips`
     )
     console.log(
-      `  ${result.budgets} budgets across Main and Cash, with weekly/monthly/yearly cycles`
+      `  ${result.budgets} budgets across Main and Cash, with daily/weekly/monthly/yearly cycles`
     )
     console.log(
       '  Main, Cash, excluded Savings, archived Old Wallet; empty, funded and completed goals'

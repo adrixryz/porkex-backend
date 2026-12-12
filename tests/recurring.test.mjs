@@ -87,53 +87,65 @@ await withServer('recurring', async ctx => {
     endDate: rule.endDate ? String(rule.endDate).slice(0, 10) : null
   })
 
-  // ── Creation materializes today's occurrence ────────────────────────────
-  let r = await createRule({ description: 'Rent', amount: 1200.5 })
-  check('create → 201', r.status === 201, JSON.stringify(r.data))
-  const rent = r.data
+  // Saving after local midnight must not recreate an already elapsed instant.
+  const yesterday = toISO(utcDay(-1))
+  const expectedDates = [
+    ['DAY', utcDay(1)],
+    ['WEEK', utcDay(7)],
+    ['MONTH', monthlyOccurrences(today, 2)[1]],
+    ['YEAR', monthlyOccurrences(today, 13)[12]]
+  ]
+  for (const [frequency, expected] of expectedDates) {
+    const created = await createRule({ description: frequency, frequency })
+    check(
+      frequency + ': a new rule starting today waits for the next local midnight in its cycle',
+      created.status === 201 &&
+        created.data.nextDate.slice(0, 10) === toISO(expected) &&
+        (await txOf(created.data.id)).length === 0,
+      JSON.stringify(created.data)
+    )
+    const future = await createRule({ frequency, startDate: toISO(utcDay(1)) })
+    check(
+      frequency + ': an upcoming start date is preserved',
+      future.status === 201 && future.data.nextDate.slice(0, 10) === toISO(utcDay(1))
+    )
+  }
+  const late = await createRule({
+    description: 'Offline rent',
+    amount: 1200.5,
+    effectiveDay: yesterday,
+    clientId: 'offline-rent'
+  })
+  const rentRows = await txOf(late.data.id)
   check(
-    'create: se genera la ocurrencia de hoy y nextDate salta un mes',
-    toISO(new Date(rent.nextDate)) === toISO(monthlyOccurrences(today, 2)[1]),
-    `next=${rent.nextDate}`
+    'An offline rule saved yesterday catches up once on the next read',
+    late.status === 201 &&
+      rentRows.length === 1 &&
+      rentRows[0].date.slice(0, 10) === todayISO &&
+      rentRows[0].amount === 1200.5 &&
+      rentRows[0].categoryId === expense.id &&
+      rentRows[0].type === 'Expense'
   )
-
-  let txs = await txOf(rent.id)
-  check(
-    'create: el movimiento de hoy existe, con importe, tipo y categoría',
-    txs.length === 1 &&
-      toISO(new Date(txs[0].date)) === todayISO &&
-      txs[0].amount === 1200.5 &&
-      txs[0].type === 'Expense' &&
-      txs[0].categoryId === expense.id,
-    JSON.stringify(txs[0] ?? null)
-  )
-
-  r = await createRule({
+  await createRule({ clientId: 'offline-rent', effectiveDay: yesterday })
+  check('A replay cannot duplicate the generated rent', (await txOf(late.data.id)).length === 1)
+  const pay = await createRule({
     type: 'Income',
     amount: 50,
     description: 'Pay',
     categoryId: income.id,
-    frequency: 'WEEK'
+    frequency: 'WEEK',
+    effectiveDay: yesterday
   })
-  txs = await txOf(r.data.id)
+  const payRows = await txOf(pay.data.id)
+  const nextPay = (await call('GET', '/api/recurring')).data.find(rule => rule.id === pay.data.id)
   check(
-    'regla de ingreso semanal: generada hoy y nextDate = +7 días',
-    r.status === 201 &&
-      txs.length === 1 &&
-      txs[0].type === 'Income' &&
-      toISO(new Date(r.data.nextDate)) === toISO(utcDay(7)),
-    `next=${r.data.nextDate}`
+    'An overdue weekly income posts once and advances by seven days',
+    payRows.length === 1 &&
+      payRows[0].type === 'Income' &&
+      nextPay.nextDate.slice(0, 10) === toISO(utcDay(7))
   )
 
-  r = await createRule({ description: 'Daily', frequency: 'DAY' })
-  txs = await txOf(r.data.id)
-  check(
-    'regla diaria: generada hoy y nextDate = +1 día',
-    r.status === 201 && txs.length === 1 && toISO(new Date(r.data.nextDate)) === toISO(utcDay(1)),
-    `next=${r.data.nextDate}`
-  )
-
-  r = await createRule({ description: 'Every 2 days', frequency: 'DAY', interval: 2 })
+  let r = await createRule({ description: 'Every 2 days', frequency: 'DAY', interval: 2 })
   check(
     'intervalo 2 días: nextDate = hoy + 2 días',
     r.status === 201 && toISO(new Date(r.data.nextDate)) === toISO(utcDay(2)),
@@ -157,7 +169,7 @@ await withServer('recurring', async ctx => {
   // ── No backfill ─────────────────────────────────────────────────────────
   const past = utcDay(-40)
   r = await createRule({ description: 'No backfill', startDate: toISO(past) })
-  const expectedNext = monthlyOccurrences(past, 4).find(d => d >= today)
+  const expectedNext = monthlyOccurrences(past, 4).find(d => d > today)
   check(
     'sin backfill: nextDate es la próxima ocurrencia futura',
     r.status === 201 && toISO(new Date(r.data.nextDate)) === toISO(expectedNext),
@@ -228,13 +240,13 @@ await withServer('recurring', async ctx => {
   // ── endDate ─────────────────────────────────────────────────────────────
   r = await createRule({ description: 'Loan', endDate: todayISO })
   check(
-    'endDate alcanzado: genera hoy y la regla queda inactiva',
-    r.status === 201 && r.data.active === false && (await txOf(r.data.id)).length === 1,
+    'An end date of today leaves no future occurrence',
+    r.status === 201 && r.data.active === false && (await txOf(r.data.id)).length === 0,
     `active=${r.data.active}`
   )
 
   // ── Pause / resume ──────────────────────────────────────────────────────
-  r = await createRule({ description: 'Pause', frequency: 'WEEK' })
+  r = await createRule({ description: 'Pause', frequency: 'WEEK', effectiveDay: yesterday })
   const pauseId = r.data.id
   r = await call('PUT', `/api/recurring/${pauseId}`, { ...ruleBody(r.data), active: false })
   check('pausar → 200 e inactiva', r.status === 200 && r.data.active === false)
@@ -252,7 +264,7 @@ await withServer('recurring', async ctx => {
   )
 
   // ── Edits affect only the future ────────────────────────────────────────
-  r = await createRule({ description: 'Editable', frequency: 'WEEK' })
+  r = await createRule({ description: 'Editable', frequency: 'WEEK', effectiveDay: yesterday })
   const editId = r.data.id
   r = await call('PUT', `/api/recurring/${editId}`, { ...ruleBody(r.data), amount: 99 })
   check('editar importe → 200 con el valor nuevo', r.status === 200 && r.data.amount === 99)
@@ -270,7 +282,7 @@ await withServer('recurring', async ctx => {
   )
 
   // ── Deleting ────────────────────────────────────────────────────────────
-  r = await createRule({ description: 'Keep history' })
+  r = await createRule({ description: 'Keep history', effectiveDay: yesterday })
   const delId = r.data.id
   r = await call('DELETE', `/api/recurring/${delId}`)
   check('borrar regla → success', r.status === 200 && r.data.success === true)
@@ -286,7 +298,11 @@ await withServer('recurring', async ctx => {
   )
   check('borrar dos veces → 404', (await call('DELETE', `/api/recurring/${delId}`)).status === 404)
 
-  r = await createRule({ description: 'One-shot delete', frequency: 'WEEK' })
+  r = await createRule({
+    description: 'One-shot delete',
+    frequency: 'WEEK',
+    effectiveDay: yesterday
+  })
   const onceId = r.data.id
   const [only] = await txOf(onceId)
   await call('DELETE', `/api/transactions/${only.id}`)
@@ -325,6 +341,71 @@ await withServer('recurring', async ctx => {
     (await call('GET', '/api/recurring')).data.filter(x => x.clientId === 'replay-1').length === 1
   )
 
+  // A client that stayed offline for four midnights replays the create,
+  // edit and delete by client ID. Reads during replay cannot run ahead.
+  const offline = {
+    clientId: 'offline-daily-test',
+    description: 'Offline daily',
+    amount: 31,
+    type: 'Expense',
+    categoryId: expense.id,
+    frequency: 'DAY',
+    interval: 1,
+    startDate: toISO(utcDay(-4)),
+    effectiveDay: toISO(utcDay(-4))
+  }
+  const path = '/api/recurring/client/' + offline.clientId
+  const editDay = toISO(utcDay(-2))
+  const through = day => ({ 'X-Porkex-Through-Day': day })
+  const queued = await call('POST', '/api/recurring', offline, through(offline.effectiveDay))
+  check(
+    'Offline create schedules the first unelapsed midnight',
+    queued.status === 201 && queued.data.nextDate.slice(0, 10) === toISO(utcDay(-3))
+  )
+  const probe = await call('GET', '/api/profile', undefined, through(editDay))
+  check(
+    'A profile probe only settles occurrences through the next queued edit',
+    probe.status === 200 && countTx(queued.data.id) === 2
+  )
+  const updated = await call(
+    'PUT',
+    path,
+    {
+      ...offline,
+      amount: 45,
+      description: 'Offline edited',
+      effectiveDay: editDay
+    },
+    through(editDay)
+  )
+  check(
+    'Edit by client ID retains the correct cursor',
+    updated.status === 200 &&
+      updated.data.amount === 45 &&
+      updated.data.nextDate.slice(0, 10) === yesterday
+  )
+  const removed = await call('DELETE', path, { effectiveDay: yesterday }, through(yesterday))
+  check('An offline deletion resolves by client ID', removed.status === 200)
+  const history = (await txList())
+    .filter(row => ['Offline daily', 'Offline edited'].includes(row.description))
+    .sort((a, b) => a.date.localeCompare(b.date))
+  check(
+    'Offline edits preserve earlier dates, amounts and descriptions; delete retains only history',
+    history.length === 3 &&
+      history.every(
+        (row, index) =>
+          row.recurringId === null &&
+          row.date.slice(0, 10) === toISO(utcDay(index - 3)) &&
+          row.amount === (index < 2 ? 31 : 45) &&
+          row.description === (index < 2 ? 'Offline daily' : 'Offline edited')
+      ),
+    JSON.stringify(history.map(row => [row.date, row.amount, row.description]))
+  )
+  check(
+    'After replay the deleted template is absent',
+    !(await call('GET', '/api/recurring')).data.some(row => row.clientId === offline.clientId)
+  )
+
   // ── Isolation between accounts ──────────────────────────────────────────
   const mine = state.token
   ageRule(weeklyId, utcDay(-30)) // the owner's rule is now overdue
@@ -361,6 +442,7 @@ await withServer('recurring', async ctx => {
 
   // ── Validation ──────────────────────────────────────────────────────────
   const bad = [
+    ['future effective day', { effectiveDay: toISO(utcDay(1)) }],
     ['frecuencia desconocida', { frequency: 'DAILY' }],
     ['intervalo 0', { interval: 0 }],
     ['intervalo 25', { interval: 25 }],

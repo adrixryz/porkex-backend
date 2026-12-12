@@ -28,7 +28,7 @@ budgetsRouter.get('/budgets', async (req: AuthRequest, res) => {
   const userId = req.userId!
   const requested = req.query.period ? parseBudgetPeriod(req.query.period) : null
   if (req.query.period && !requested) {
-    return res.status(400).json({ error: 'Period must be WEEK, MONTH or YEAR.' })
+    return res.status(400).json({ error: 'Period must be DAY, WEEK, MONTH or YEAR.' })
   }
 
   const today = resolveToday(req.query as Record<string, unknown>, res.locals.today)
@@ -181,7 +181,7 @@ budgetsRouter.post('/budgets', async (req: AuthRequest, res) => {
 
   const period = parseBudgetPeriod(req.body?.period)
   if (!period) {
-    return res.status(400).json({ error: 'Period must be WEEK, MONTH or YEAR.' })
+    return res.status(400).json({ error: 'Period must be DAY, WEEK, MONTH or YEAR.' })
   }
 
   const categoryId = parseCategoryId(req.body?.categoryId)
@@ -251,7 +251,7 @@ budgetsRouter.put('/budgets/:id', async (req: AuthRequest, res) => {
 
   const period = parseBudgetPeriod(req.body?.period)
   if (!period) {
-    return res.status(400).json({ error: 'Period must be WEEK, MONTH or YEAR.' })
+    return res.status(400).json({ error: 'Period must be DAY, WEEK, MONTH or YEAR.' })
   }
 
   try {

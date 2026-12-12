@@ -18,6 +18,7 @@ import { acceptFinancialEdit } from '../lib/financialEdits'
 import { accountHistory } from '../lib/accountHistory'
 import { catalogName, catalogNameError } from '../lib/catalogNames'
 import { invalidateRecurring } from '../lib/recurring'
+import { dashboardAccountScope } from '../lib/dashboardScope'
 
 export const accountsRouter = Router()
 
@@ -40,7 +41,7 @@ accountsRouter.get('/dashboard/summary', async (req: AuthRequest, res) => {
           ? account.isMain
             ? { OR: [{ accountId: account.id }, { accountId: null }] }
             : { accountId: account.id }
-          : {})
+          : { OR: await dashboardAccountScope(userId, db) })
       }
       const [income, expense, count] = await Promise.all([
         db.transaction.aggregate({ where: { ...where, type: 'Income' }, _sum: { amount: true } }),

@@ -6,13 +6,15 @@ await withServer('preferences', async ({ call, check, state }) => {
   let r = await call('POST', '/auth/register', {
     name: 'Prefs',
     email: 'p@p.com',
-    password: 'secret1'
+    password: 'secret1',
+    timeZone: 'Asia/Tokyo'
   })
   check(
     'register devuelve los defaults (week / MONDAY / .)',
     r.data.user.defaultPeriod === 'week' &&
       r.data.user.firstDayOfWeek === 'MONDAY' &&
       r.data.user.decimalSeparator === '.' &&
+      r.data.user.timeZone === 'Asia/Tokyo' &&
       r.data.user.language === 'en',
     JSON.stringify(r.data.user)
   )
@@ -24,6 +26,7 @@ await withServer('preferences', async ({ call, check, state }) => {
     r.data.defaultPeriod === 'week' &&
       r.data.firstDayOfWeek === 'MONDAY' &&
       r.data.decimalSeparator === '.' &&
+      r.data.timeZone === 'Asia/Tokyo' &&
       r.data.language === 'en',
     JSON.stringify(r.data)
   )
@@ -32,7 +35,8 @@ await withServer('preferences', async ({ call, check, state }) => {
     defaultPeriod: 'month',
     firstDayOfWeek: 'SUNDAY',
     decimalSeparator: ',',
-    language: 'es'
+    language: 'es',
+    timeZone: 'America/Lima'
   })
   check(
     'PUT guarda las tres preferencias',
@@ -40,6 +44,7 @@ await withServer('preferences', async ({ call, check, state }) => {
       r.data.defaultPeriod === 'month' &&
       r.data.firstDayOfWeek === 'SUNDAY' &&
       r.data.decimalSeparator === ',' &&
+      r.data.timeZone === 'America/Lima' &&
       r.data.language === 'es',
     JSON.stringify(r.data?.error || r.data)
   )
@@ -51,10 +56,15 @@ await withServer('preferences', async ({ call, check, state }) => {
     r.data.defaultPeriod === 'month' &&
       r.data.firstDayOfWeek === 'SUNDAY' &&
       r.data.decimalSeparator === ',' &&
+      r.data.timeZone === 'America/Lima' &&
       r.data.language === 'es'
   )
 
   // Each field is validated on its own.
+  for (const timeZone of ['Bad/City', '', '+05:00', null, ['America/Lima']]) {
+    r = await call('PUT', '/api/profile', { timeZone })
+    check('reject an invalid account time zone', r.status === 400)
+  }
   r = await call('PUT', '/api/profile', { defaultPeriod: 'ALL' })
   check('periodo no soportado → 400', r.status === 400, r.data?.error)
   r = await call('PUT', '/api/profile', { defaultPeriod: 'WEEK' })
@@ -74,6 +84,7 @@ await withServer('preferences', async ({ call, check, state }) => {
     r.data.defaultPeriod === 'month' &&
       r.data.firstDayOfWeek === 'SUNDAY' &&
       r.data.decimalSeparator === ',' &&
+      r.data.timeZone === 'America/Lima' &&
       r.data.language === 'es'
   )
 
@@ -86,6 +97,7 @@ await withServer('preferences', async ({ call, check, state }) => {
       r.data.user.defaultPeriod === 'month' &&
       r.data.user.firstDayOfWeek === 'SUNDAY' &&
       r.data.user.decimalSeparator === ',' &&
+      r.data.user.timeZone === 'America/Lima' &&
       r.data.user.language === 'es',
     JSON.stringify(r.data.user)
   )

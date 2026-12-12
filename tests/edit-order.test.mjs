@@ -42,4 +42,32 @@ await withServer('edit-order', async ctx => {
   assert(parallel.every(result => result.status === 200))
   const list = await ctx.call('GET', '/api/transactions')
   assert.equal(list.data.items[0].amount, 50)
+
+  // The local edit happened before reconnection and therefore before the database insert.
+  const clientId = 'offline-create'
+  const offline = await ctx.call('POST', '/api/transactions', { ...payload, clientId })
+  assert.equal(offline.status, 201)
+  const offlinePath = '/api/transactions/' + offline.data.id
+  const edit = {
+    ...payload,
+    originalClientId: clientId,
+    mutationId: 'offline-edit',
+    amount: 12,
+    editedAt: new Date(now - 60000).toISOString()
+  }
+  const mismatch = await ctx.call('PUT', offlinePath, {
+    ...edit,
+    mutationId: 'wrong-create',
+    originalClientId: 'other'
+  })
+  assert.equal(mismatch.data.syncStatus, 'superseded')
+  assert.equal((await ctx.call('PUT', offlinePath, edit)).data.amount, 12)
+  const stale = await ctx.call('PUT', offlinePath, {
+    ...edit,
+    mutationId: 'stale-edit',
+    amount: 20,
+    editedAt: new Date(now - 90000).toISOString()
+  })
+  assert.equal(stale.data.syncStatus, 'superseded')
+  assert.equal(stale.data.amount, 12)
 })

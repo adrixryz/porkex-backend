@@ -1,3 +1,4 @@
+import { isTimeZone } from '../lib/dates'
 import { Router } from 'express'
 import bcrypt from 'bcryptjs'
 import { generateToken } from '../middleware/auth'
@@ -51,6 +52,11 @@ router.post('/register', async (req, res) => {
     return res.status(403).json({ error: 'Registration is disabled.' })
   }
   const { name, email, password } = req.body
+  const timeZone =
+    req.body.timeZone === undefined
+      ? (req.get('X-Porkex-Time-Zone') ?? 'America/Lima')
+      : req.body.timeZone
+  if (!isTimeZone(timeZone)) return res.status(400).json({ error: 'Invalid time zone.' })
 
   const cleanName = typeof name === 'string' ? name.trim() : ''
   const cleanEmail = normalizeEmail(email)
@@ -79,7 +85,7 @@ router.post('/register', async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, 10)
     const user = await prisma.$transaction(async db => {
       const user = await db.user.create({
-        data: { name: cleanName, email: cleanEmail, password: hashedPassword }
+        data: { name: cleanName, email: cleanEmail, password: hashedPassword, timeZone }
       })
       await db.account.create({
         data: { id: `main-${user.id}`, userId: user.id, name: 'Main', isMain: true }
@@ -105,7 +111,8 @@ router.post('/register', async (req, res) => {
         defaultPeriod: user.defaultPeriod,
         firstDayOfWeek: user.firstDayOfWeek,
         decimalSeparator: user.decimalSeparator,
-        language: user.language
+        language: user.language,
+        timeZone: user.timeZone
       }
     })
   } catch (error) {
@@ -151,7 +158,8 @@ router.post('/login', async (req, res) => {
         defaultPeriod: user.defaultPeriod,
         firstDayOfWeek: user.firstDayOfWeek,
         decimalSeparator: user.decimalSeparator,
-        language: user.language
+        language: user.language,
+        timeZone: user.timeZone
       }
     })
   } catch (error) {

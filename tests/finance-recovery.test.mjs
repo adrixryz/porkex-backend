@@ -159,7 +159,7 @@ await withServer('finance-recovery', async ctx => {
       )
     const expenseRule = await makeRule('Expense', replacement.id, 5)
     const incomeRule = await makeRule('Income', income.id, 10)
-    for (const rule of [expenseRule, incomeRule]) {
+    const age = (rule, date) => {
       const aged = spawnSync(
         process.execPath,
         [
@@ -167,17 +167,36 @@ await withServer('finance-recovery', async ctx => {
           'age',
           `file:${ctx.dbFile.replace(/\\/g, '/')}`,
           String(rule.id),
-          today
+          date
         ],
         { encoding: 'utf8' }
       )
       assert.equal(aged.status, 0, aged.stderr)
     }
+    for (const rule of [expenseRule, incomeRule]) age(rule, today)
     const result = await ctx.call('GET', `/api/dashboard?accountId=${isolated}`)
     assert.equal(result.data.globalBalance, 5)
     assert.equal(result.headers.get('X-Porkex-Recurring-State'), 'ready')
     assert.equal((await request('GET', '/accounts')).find(row => row.id === isolated).balance, 5)
+    const materialized = (await request('GET', '/transactions?accountId=' + isolated)).items
+    assert.ok(
+      materialized.find(row => row.recurringId === incomeRule.id).id <
+        materialized.find(row => row.recurringId === expenseRule.id).id
+    )
     ctx.check('Due income funds due expenses in the same materialization pass', true)
+    const backlogExpense = await makeRule('Expense', replacement.id, 1)
+    const backlogIncome = await makeRule('Income', income.id, 1)
+    const hundredDaysAgo = new Date(Date.parse(today) - 100 * 86400000).toISOString().slice(0, 10)
+    age(backlogExpense, today)
+    age(backlogIncome, hundredDaysAgo)
+    const partial = await ctx.call('GET', `/api/dashboard?accountId=${isolated}`)
+    assert.equal(partial.headers.get('X-Porkex-Recurring-State'), 'pending')
+    assert.equal(partial.data.globalBalance, 105, 'The expense waits beyond the first income pass')
+    const settled = await ctx.call('GET', `/api/dashboard?accountId=${isolated}`)
+    assert.equal(settled.headers.get('X-Porkex-Recurring-State'), 'ready')
+    assert.equal(settled.data.globalBalance, 105)
+    assert.equal(settled.data.transactionCount, 104)
+    ctx.check('Overdue work respects daily income priority across the batch boundary', true)
     for (let index = 0; index < 20; index++)
       await request('PUT', `/accounts/${main}`, {
         balance: 201 + index,

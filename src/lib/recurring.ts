@@ -68,30 +68,39 @@ export const invalidateRecurring = (userId: number) => recurringCache.invalidate
 export function runDueRules(
   userId: number,
   now = new Date(),
-  timeZone = 'America/Lima'
+  timeZone = 'America/Lima',
+  throughDay?: Date
 ): Promise<RecurringResult> {
-  const today = todayInZone(timeZone, now)
+  const today = throughDay ?? todayInZone(timeZone, now)
   return recurringCache.run(userId, today, timeZone)
 }
 
 async function materializeUser(userId: number, today: Date): Promise<RecurringResult> {
   const rules = await prisma.recurringRule.findMany({
     where: { userId, active: true },
-    select: { id: true, nextDate: true, type: true }
+    select: { id: true, type: true, nextDate: true }
   })
   let created = 0
   let blocked = false
-  // Income due in this pass can fund expenses due in the same pass.
-  const due = rules
-    .filter(rule => rule.nextDate <= today)
-    .sort((a, b) => Number(b.type === 'Income') - Number(a.type === 'Income') || a.id - b.id)
-  for (const { id } of due) {
+  // Walk the oldest date first. Within a date all income is available before
+  // an expense is validated. A later payday cannot pre-fund a prior bill.
+  const due = rules.filter(rule => rule.nextDate <= today)
+  let remainingSteps = MAX_PER_PASS
+  while (due.length && remainingSteps > 0) {
+    due.sort(
+      (a, b) =>
+        +a.nextDate - +b.nextDate ||
+        Number(b.type === 'Income') - Number(a.type === 'Income') ||
+        a.id - b.id
+    )
+    const { id, type, nextDate: scheduled } = due.shift()!
+    const through = due.length ? scheduled : today
     const result = await prisma.$transaction(async tx => {
       const rule = await tx.recurringRule.findFirst({
         where: { id, userId, active: true },
         include: { tags: true }
       })
-      if (!rule || rule.nextDate > today) return { count: 0, blocked: false }
+      if (!rule || rule.nextDate > through) return { count: 0, blocked: false }
       const frequency = parseFrequency(rule.frequency)
       if (!frequency) throw new Error(`Unknown recurring frequency: ${rule.frequency}`)
       const account = await movementAccount(userId, rule.accountId, tx)
@@ -99,7 +108,8 @@ async function materializeUser(userId: number, today: Date): Promise<RecurringRe
         lastProcessedDate = rule.lastProcessedDate,
         count = 0,
         insufficient = false
-      for (let walked = 0; nextDate <= today && walked < MAX_PER_PASS; walked++) {
+      while (nextDate <= through && remainingSteps > 0) {
+        remainingSteps--
         if (rule.endDate && nextDate > rule.endDate) break
         const override = await tx.occurrenceOverride.findUnique({
           where: { ruleId_date: { ruleId: id, date: nextDate } },
@@ -146,14 +156,20 @@ async function materializeUser(userId: number, today: Date): Promise<RecurringRe
         if (!lastProcessedDate || nextDate > lastProcessedDate) lastProcessedDate = nextDate
         nextDate = nextOccurrence(nextDate, frequency, rule.interval, rule.startDate.getUTCDate())
       }
+      const active = !(rule.endDate && nextDate > rule.endDate)
       await tx.recurringRule.update({
         where: { id },
-        data: { nextDate, lastProcessedDate, active: !(rule.endDate && nextDate > rule.endDate) }
+        data: { nextDate, lastProcessedDate, active }
       })
-      return { count, blocked: insufficient }
+      return {
+        count,
+        blocked: insufficient,
+        next: active && !insufficient && nextDate <= today ? nextDate : null
+      }
     })
     created += result.count
     blocked ||= result.blocked
+    if (result.next) due.push({ id, type, nextDate: result.next })
   }
   const remaining = await prisma.recurringRule.findMany({
     where: { userId, active: true },

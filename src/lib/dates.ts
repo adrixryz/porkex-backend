@@ -21,7 +21,8 @@ export function parseInstant(v: unknown): Date | null {
   return Number.isFinite(parsed.getTime()) ? parsed : null
 }
 
-export function isTimeZone(value: string): boolean {
+export function isTimeZone(value: unknown): value is string {
+  if (typeof value !== 'string' || !value || /^[+-]/.test(value)) return false
   try {
     new Intl.DateTimeFormat('en', { timeZone: value }).format()
     return true

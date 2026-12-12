@@ -55,10 +55,11 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
   try {
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId },
-      select: { sessionVersion: true }
+      select: { sessionVersion: true, timeZone: true }
     })
     if (!user || user.sessionVersion !== (decoded.sessionVersion ?? 0))
       return res.status(401).json({ error: 'This session was revoked. Sign in again.' })
+    res.locals.timeZone = user.timeZone
     req.userId = decoded.userId
     req.sessionVersion = user.sessionVersion
   } catch {

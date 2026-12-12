@@ -62,6 +62,13 @@ recurringRouter.post('/recurring', async (req: AuthRequest, res) => {
     const v = await validateRecurringInput(userId, req.body ?? {})
     if (v.error) return res.status(400).json({ error: v.error })
 
+    // Rules saved after midnight can only begin at a later local midnight.
+    const nextDate = initialNextDate(
+      v.startDate!,
+      v.frequency!,
+      v.interval!,
+      addDays(res.locals.effectiveDay, 1)
+    )
     const created = await prisma.$transaction(async db => {
       const account = await movementAccount(userId, req.body.accountId, db)
       const tags = await resolveTagIds(userId, req.body.tagIds ?? [], db)
@@ -78,7 +85,8 @@ recurringRouter.post('/recurring', async (req: AuthRequest, res) => {
           interval: v.interval!,
           startDate: v.startDate!,
           endDate: v.endDate ?? null,
-          nextDate: initialNextDate(v.startDate!, v.frequency!, v.interval!, res.locals.today),
+          nextDate,
+          active: !v.endDate || nextDate <= v.endDate,
           ...(clientId ? { clientId } : {}),
           tags: { create: tags.map(tagId => ({ tagId })) }
         },
@@ -86,15 +94,15 @@ recurringRouter.post('/recurring', async (req: AuthRequest, res) => {
       })
     })
 
-    // Materialize right away when the first occurrence falls on today, so the
-    // response already reflects it instead of waiting for the next request.
-    await catchUp(req, res, true)
-
-    const fresh = await prisma.recurringRule.findUnique({
-      where: { id: created.id },
-      include: ruleInclude
-    })
-    res.status(201).json(serializeRule(fresh ?? created))
+    if (nextDate <= res.locals.throughDay) {
+      await catchUp(req, res, true)
+      const current = await prisma.recurringRule.findUnique({
+        where: { id: created.id },
+        include: ruleInclude
+      })
+      return res.status(201).json(serializeRule(current ?? created))
+    }
+    res.status(201).json(serializeRule(created))
   } catch (error) {
     if (error instanceof FinanceError)
       return res.status(error.status).json({ error: error.message })
@@ -141,10 +149,11 @@ recurringRouter.put('/recurring/:id', async (req: AuthRequest, res) => {
       const resumed = !existing.active && active
       let nextDate = existing.nextDate
       if (scheduleChanged || resumed) {
+        const tomorrow = addDays(res.locals.effectiveDay, 1)
         const processedFloor = existing.lastProcessedDate
           ? addDays(existing.lastProcessedDate, 1)
-          : res.locals.today
-        const floor = processedFloor > res.locals.today ? processedFloor : res.locals.today
+          : tomorrow
+        const floor = processedFloor > tomorrow ? processedFloor : tomorrow
         nextDate = initialNextDate(v.startDate!, v.frequency!, v.interval!, floor)
       }
       // A future skip excludes its exact date, not every earlier calendar day.
@@ -186,8 +195,7 @@ recurringRouter.put('/recurring/:id', async (req: AuthRequest, res) => {
       return rule
     })
 
-    // A resume may make today's occurrence due again; settle it before
-    // reading back so the response carries the advanced next date.
+    // A changed amount may release a previously unfunded, due expense.
     await catchUp(req, res, true)
 
     const fresh = await prisma.recurringRule.findUnique({

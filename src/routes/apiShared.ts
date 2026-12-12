@@ -267,6 +267,7 @@ export function budgetRange(
   today: Date,
   weekStart: number
 ): { from: Date; to: Date } {
+  if (period === 'DAY') return { from: today, to: new Date(addDays(today, 1).getTime() - 1) }
   if (period === 'WEEK') {
     const first = addDays(today, -((today.getUTCDay() - weekStart + 7) % 7))
     const last = addDays(first, 6)
@@ -443,6 +444,7 @@ export const PROFILE_SELECT = {
   defaultPeriod: true,
   firstDayOfWeek: true,
   decimalSeparator: true,
+  timeZone: true,
   language: true,
   createdAt: true
 } as const

@@ -1,3 +1,4 @@
+import { isTimeZone } from './dates'
 import { BUDGET_PERIODS } from './budgetPeriods'
 import { createHash, randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
@@ -31,6 +32,7 @@ type Profile = {
   defaultPeriod: string
   firstDayOfWeek: string
   decimalSeparator: string
+  timeZone: string
   language: string
 }
 export interface FullBackup {
@@ -46,6 +48,7 @@ const profileSelect = {
   defaultPeriod: true,
   firstDayOfWeek: true,
   decimalSeparator: true,
+  timeZone: true,
   language: true
 } as const
 const model = (table: Table) => Prisma.dmmf.datamodel.models.find(item => item.name === table)!
@@ -166,6 +169,7 @@ export function validateFullBackup(value: unknown): FullBackup {
       p.firstDayOfWeek
     ) ||
     !['.', ','].includes(p.decimalSeparator) ||
+    (p.timeZone !== undefined && !isTimeZone(p.timeZone)) ||
     !['en', 'es'].includes(p.language ?? 'en')
   )
     return invalid()
@@ -328,6 +332,7 @@ export function validateFullBackup(value: unknown): FullBackup {
       defaultPeriod: p.defaultPeriod,
       firstDayOfWeek: p.firstDayOfWeek,
       decimalSeparator: p.decimalSeparator,
+      timeZone: p.timeZone ?? 'America/Lima',
       language: p.language ?? 'en'
     },
     tables

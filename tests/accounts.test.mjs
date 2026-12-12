@@ -74,6 +74,7 @@ await withServer('accounts', async ctx => {
       type: 'Expense',
       categoryId: expense.id,
       description: 'Blocked expense',
+      effectiveDay: new Date(Date.now() - 86400000).toISOString().slice(0, 10),
       startDate: today,
       frequency: 'DAY',
       interval: 1

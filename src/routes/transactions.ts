@@ -21,6 +21,55 @@ import {
 
 export const transactionsRouter = Router()
 
+transactionsRouter.get('/transactions/local', async (req: AuthRequest, res) => {
+  try {
+    const where = { userId: req.userId! }
+    const [transactions, accounts, adjustments, transfers] = await prisma.$transaction([
+      prisma.transaction.findMany({
+        where,
+        include: { category: true, account: true, ...tagInclude }
+      }),
+      prisma.account.findMany({
+        where,
+        select: { id: true, isMain: true, isGoal: true, openingBalance: true }
+      }),
+      prisma.balanceAdjustment.findMany({
+        where,
+        select: {
+          id: true,
+          kind: true,
+          accountId: true,
+          accountName: true,
+          effectiveDate: true,
+          createdAt: true,
+          balance: true,
+          previousBalance: true
+        }
+      }),
+      prisma.transfer.findMany({
+        where,
+        select: {
+          id: true,
+          sourceId: true,
+          destinationId: true,
+          date: true,
+          createdAt: true,
+          amount: true,
+          comment: true
+        }
+      })
+    ])
+    res.setHeader('Cache-Control', 'no-store')
+    res.json({
+      items: transactions.map(serializeTransaction),
+      ledger: { accounts, adjustments, transfers }
+    })
+  } catch (error) {
+    console.error('Failed to download transactions', error)
+    res.status(500).json({ error: 'Failed to download transactions' })
+  }
+})
+
 transactionsRouter.get('/transactions', async (req: AuthRequest, res) => {
   const userId = req.userId!
   try {
@@ -191,7 +240,13 @@ transactionsRouter.put('/transactions/:id', async (req: AuthRequest, res) => {
           include: { category: true, account: true, ...tagInclude }
         })
         if (!existing) return { status: 404, error: 'Transaction not found.' }
-        const previousTime = (existing.editedAt ?? existing.createdAt).getTime()
+        // A deferred edit of an offline creation can predate the server insert.
+        // Only the original client ID can establish that order, and only until the first edit.
+        const originalCreate = existing.clientId && req.body.originalClientId === existing.clientId
+        const previousTime =
+          originalCreate && !existing.lastEditId
+            ? 0
+            : (existing.editedAt ?? existing.createdAt).getTime()
         if (existing.lastEditId === mutationId) return { tx: existing, syncStatus: 'applied' }
         if (
           editedAt.getTime() < previousTime ||

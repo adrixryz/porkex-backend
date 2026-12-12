@@ -112,10 +112,12 @@ await withServer('full-backup', async ctx => {
     defaultPeriod: 'month',
     firstDayOfWeek: 'SUNDAY',
     decimalSeparator: ',',
+    timeZone: 'Asia/Tokyo',
     language: 'es'
   })
   const backup = await request('GET', '/backup')
   assert.equal(backup.profile.language, 'es')
+  assert.equal(backup.profile.timeZone, 'Asia/Tokyo')
   assert.equal(backup.tables.Transaction[0].amount, 1789)
   for (const table of Object.keys(backup.tables))
     assert.ok(backup.tables[table].length, `${table} must be covered`)
@@ -129,6 +131,9 @@ await withServer('full-backup', async ctx => {
   for (const row of legacy.tables.Category) delete row.position
   delete legacy.tables.RecurringTag
   delete legacy.profile.language
+  legacy.profile.timeZone = 'Invalid/City'
+  await request('POST', '/backup/preview', { backup: legacy }, 400)
+  delete legacy.profile.timeZone
   await request('POST', '/backup/preview', { backup: legacy })
   for (const table of ['Account', 'Category', 'Tag', 'Favorite']) {
     const duplicate = JSON.parse(JSON.stringify(backup))
@@ -194,6 +199,7 @@ await withServer('full-backup', async ctx => {
   for (const table of Object.keys(backup.tables))
     assert.equal(after.tables[table].length, backup.tables[table].length, table)
   assert.equal(after.profile.currency, 'PEN')
+  assert.equal(after.profile.timeZone, 'Asia/Tokyo')
   assert.equal(after.tables.RecurringRule[0].nextDate, backup.tables.RecurringRule[0].nextDate)
   assert.equal(after.tables.OccurrenceOverride[0].amount, 12500)
   assert.equal(after.tables.Favorite[0].tagIds, JSON.stringify([after.tables.Tag[0].id]))

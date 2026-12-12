@@ -163,4 +163,11 @@ async function migrateDatabase(client) {
   }
 }
 
-module.exports = { loadMigrations, referenceVersions, createLedger, checkLedger, migrateDatabase }
+module.exports = {
+  loadMigrations,
+  referenceVersions,
+  createLedger,
+  readLedger,
+  checkLedger,
+  migrateDatabase
+}

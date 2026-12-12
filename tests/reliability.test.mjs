@@ -38,7 +38,7 @@ await withServer('reliability', async ctx => {
     headers: { Authorization: `Bearer ${state.token}` }
   })
   check(
-    'older client without timezone uses Lima',
+    'older client without a device zone uses the stored account zone',
     fallback.status === 200 && fallback.headers.get('X-Porkex-Recurring-State') === 'ready'
   )
   const category = (await call('POST', '/api/categories', { name: 'Future rule', type: 'Expense' }))

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
@@ -48,10 +48,11 @@ try {
   })
   assert.equal(upgrade.status, 0, upgrade.stderr)
   assert.match(upgrade.stdout, /Restore verified/)
-  assert.match(upgrade.stdout, /Applied 2 migrations/)
+  assert.match(upgrade.stdout, /Applied 3 migrations/)
   await schema.checkDatabaseSchema(client)
   const after = (await client.execute('SELECT * FROM User')).rows[0]
   assert.equal(after.language, 'en')
+  assert.equal(after.timeZone, 'America/Lima')
   for (const [key, value] of Object.entries(before.rows[0])) assert.equal(after[key], value)
   assert.equal(
     (await client.execute('SELECT openingBalance FROM Account')).rows[0].openingBalance,
@@ -74,6 +75,25 @@ const intermediate = createClient({
   url: `file:${join(process.env.PORKEX_MIGRATION_TEST_DIR, 'intermediate.db').replace(/\\/g, '/')}`,
   intMode: 'bigint'
 })
+function deploy(mode = '--deploy', extra = {}) {
+  const dir = process.env.PORKEX_MIGRATION_TEST_DIR
+  return spawnSync(process.execPath, ['scripts/migrate-db.js', mode], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      TMP: dir,
+      TEMP: dir,
+      TMPDIR: dir,
+      RENDER: 'true',
+      RENDER_SERVICE_TYPE: 'web',
+      RENDER_GIT_BRANCH: 'main',
+      IS_PULL_REQUEST: 'false',
+      DATABASE_URL: `file:${join(dir, 'intermediate.db').replace(/\\/g, '/')}`,
+      TURSO_AUTH_TOKEN: '',
+      ...extra
+    }
+  })
+}
 try {
   await schema.initializeDatabase(intermediate, {
     schemaPath: resolve('prisma/migrations/001_recurring_tags/schema.prisma')
@@ -92,10 +112,54 @@ try {
     "INSERT INTO RecurringRule (id,userId,categoryId,amount,type,description,startDate,nextDate,updatedAt) VALUES (1,1,1,100,'Expense','Rent','2027-01-01','2027-01-01','2026-01-01')"
   )
   await intermediate.execute("INSERT INTO RecurringTag (ruleId,tagId) VALUES (1,'tag')")
-  assert.equal((await migrations.migrateDatabase(intermediate)).applied, 1)
+  for (const extra of [
+    { RENDER: 'false' },
+    { IS_PULL_REQUEST: 'true' },
+    { RENDER_GIT_BRANCH: 'feature' }
+  ]) {
+    assert.equal(deploy('--render', extra).status, 0)
+  }
+  assert.match(deploy('--render').stderr, /requires a Turso/)
+  // Simulate an integrity failure after the ALTERs. Neither the DDL nor
+  // migration history may survive a failed transaction.
+  await assert.rejects(
+    migrations.migrateDatabase({
+      async transaction(mode) {
+        const tx = await intermediate.transaction(mode)
+        const execute = tx.execute.bind(tx)
+        tx.execute = sql => (sql === 'PRAGMA integrity_check' ? { rows: [] } : execute(sql))
+        return tx
+      }
+    }),
+    /Integrity check failed/
+  )
+  assert.equal((await migrations.readLedger(intermediate)).length, 1)
+  assert.equal(
+    (await intermediate.execute('PRAGMA table_info(User)')).rows.some(r => r.name === 'language'),
+    false
+  )
+  const upgrade = deploy()
+  assert.equal(upgrade.status, 0, upgrade.stderr)
+  assert.match(upgrade.stdout, /Restore verified/)
+  assert.match(upgrade.stdout, /Applied 2 migrations/)
+  const repeat = deploy()
+  assert.equal(repeat.status, 0, repeat.stderr)
+  assert.match(repeat.stdout, /No pending migrations/)
+  assert.equal(
+    readdirSync(process.env.PORKEX_MIGRATION_TEST_DIR).filter(
+      file => file.startsWith('before-deploy-') && file.endsWith('.db')
+    ).length,
+    1
+  )
   await schema.checkDatabaseSchema(intermediate)
   assert.equal((await intermediate.execute('SELECT tagId FROM RecurringTag')).rows[0].tagId, 'tag')
   assert.equal((await intermediate.execute('SELECT language FROM User')).rows[0].language, 'en')
+  assert.equal(
+    (await intermediate.execute('SELECT timeZone FROM User')).rows[0].timeZone,
+    'America/Lima'
+  )
+  await intermediate.execute("UPDATE _PorkexSchemaMigration SET checksum='corrupt'")
+  assert.match(deploy().stderr, /checksum mismatch/)
   console.log('PASS migrations: upgrade from the first incremental schema preserves recurring tags')
 } finally {
   intermediate.close()

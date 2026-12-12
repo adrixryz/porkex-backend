@@ -14,7 +14,7 @@ for (const [zone, day, instants] of [
   [
     'America/Lima',
     '2026-10-18',
-    ['2026-10-18T00:00:00Z', '2026-10-18T05:00:00Z', '2026-10-18T05:00:01Z']
+    ['2026-10-18T04:59:59Z', '2026-10-18T05:00:00Z', '2026-10-18T05:00:01Z']
   ],
   [
     'America/New_York',
@@ -28,7 +28,7 @@ for (const [zone, day, instants] of [
   ]
 ]) {
   const user = await prisma.user.create({
-    data: { name: 'Clock', email: `${zone}-${day}@example.com`, password: 'unused' }
+    data: { name: 'Clock', timeZone: zone, email: `${zone}-${day}@example.com`, password: 'unused' }
   })
   await prisma.account.create({
     data: {
@@ -63,7 +63,7 @@ for (const [zone, day, instants] of [
     rule.id
   )
   for (const instant of instants) {
-    const result = await runDueRules(user.id, new Date(instant), zone)
+    const result = await runDueRules(user.id, new Date(instant), user.timeZone)
     assert.equal(result.state, 'ready', 'a future native DATETIME is not pending')
     created.push(result.created)
   }
@@ -82,7 +82,7 @@ for (const [zone, day, instants] of [
   )
   // Existing first date is skipped; the following day is attempted and fails.
   const tomorrow = new Date(new Date(instants[2]).getTime() + 86400000)
-  await assert.rejects(runDueRules(user.id, tomorrow, zone))
+  await assert.rejects(runDueRules(user.id, tomorrow, user.timeZone))
   const unchanged = await prisma.recurringRule.findUnique({ where: { id: rule.id } })
   assert.equal(unchanged.nextDate.toISOString(), `${day}T00:00:00.000Z`)
   assert.equal(unchanged.lastProcessedDate, null)

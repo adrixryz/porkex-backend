@@ -51,7 +51,7 @@ await withServer('yearly-budgets', async ctx => {
     201
   )
   const saved = []
-  for (const period of ['WEEK', 'MONTH', 'YEAR'])
+  for (const period of ['WEEK', 'MONTH', 'YEAR', 'DAY'])
     saved.push(
       await request(
         'POST',
@@ -95,7 +95,17 @@ await withServer('yearly-budgets', async ctx => {
     { clientId: randomUUID(), accountId: main, categoryId: expense.id, amount: 10, period: 'YEAR' },
     409
   )
+  const daily = await request('GET', `/budgets?period=DAY&today=2024-02-29&accountId=${main}`)
+  assert.equal(daily.budgets.length, 1)
+  assert.equal(daily.budgets[0].spent, 30)
+  assert.equal(daily.budgets[0].remaining, 970)
+  assert.equal((await request('GET', '/budgets?period=DAY&today=2024-02-28')).budgets[0].spent, 0)
+  await request('PUT', `/budgets/${saved[3].id}`, { amount: 25, period: 'DAY' })
+  const editedDay = await request('GET', '/budgets?period=DAY&today=2024-02-29')
+  assert.equal(editedDay.budgets[0].remaining, -5)
+  assert.equal(editedDay.budgets[0].overBudget, true)
   const backup = await request('GET', '/backup')
+  assert.equal(backup.tables.Budget.filter(row => row.period === 'DAY').length, 1)
   assert.equal(backup.tables.Budget.filter(row => row.period === 'YEAR').length, 2)
   await request('POST', '/backup/preview', { backup })
   await request('PUT', `/budgets/${saved[2].id}`, { amount: 2000, period: 'YEAR' })

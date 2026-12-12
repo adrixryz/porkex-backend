@@ -13,7 +13,10 @@ export const dashboardRouter = Router()
 dashboardRouter.get('/dashboard', async (req: AuthRequest, res) => {
   const userId = req.userId!
   try {
-    const { account, where: accountWhere } = await accountTransactionScope(userId, req.query.accountId)
+    const { account, where: accountWhere } = await accountTransactionScope(
+      userId,
+      req.query.accountId
+    )
     const where = account ? accountWhere : { userId, OR: await dashboardAccountScope(userId) }
     const { range, error } = resolveRange(req.query as Record<string, unknown>)
     if (error) return res.status(400).json({ error })

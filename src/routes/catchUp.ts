@@ -6,7 +6,12 @@ import { runDueRules, invalidateRecurring } from '../lib/recurring'
 export async function catchUp(req: AuthRequest, res: import('express').Response, refresh = false) {
   try {
     if (refresh) invalidateRecurring(req.userId!)
-    const result = await runDueRules(req.userId!, new Date(), res.locals.timeZone)
+    const result = await runDueRules(
+      req.userId!,
+      new Date(),
+      res.locals.timeZone,
+      res.locals.throughDay
+    )
     res.setHeader('X-Porkex-Recurring-State', result.state)
   } catch (error) {
     res.setHeader('X-Porkex-Recurring-State', 'failed')

@@ -116,7 +116,7 @@ await withServer('seed', async ctx => {
   assert.equal(first.last.slice(0, 10), isoDay(today))
   assert.ok(first.count > 500)
   assert.equal(first.categories, 9)
-  assert.equal(first.budgets, 10)
+  assert.equal(first.budgets, 13)
   assert.equal(first.tags.length, 8)
   assert.deepEqual(
     first.tags.map(tag => tag.position),
@@ -148,7 +148,7 @@ await withServer('seed', async ctx => {
       first.adjustments.includes('balance-adjustment')
   )
   assert.equal(first.transfers, 4)
-  assert.deepEqual(first.cycles, ['MONTH', 'WEEK', 'YEAR'])
+  assert.deepEqual(first.cycles, ['DAY', 'MONTH', 'WEEK', 'YEAR'])
   assert.deepEqual(first.positions, [0, 1, 2, 3, 4, 5, 6, 7, 8])
   assert.ok(first.rules.every(rule => rule.next.slice(0, 10) > isoDay(today)))
   const lunch = first.rules.find(rule => rule.name === 'Weekly lunch')
@@ -193,15 +193,23 @@ await withServer('seed', async ctx => {
   })
   assert.equal(login.status, 200)
   ctx.state.token = login.data.token
-  // Every reader must use the seed calendar: UTC can already be tomorrow in Lima's evening.
+  assert.equal(login.data.user.timeZone, env.SEED_TIME_ZONE)
   const headers = { 'X-Porkex-Time-Zone': env.SEED_TIME_ZONE }
   const accounts = (await ctx.call('GET', '/api/accounts?includeGoals=true', null, headers)).data
   assert.ok(accounts.find(account => account.name === 'New Laptop').balance === 600)
   assert.equal(accounts.find(account => account.name === 'Emergency Fund').balance, 0)
   assert.equal(accounts.find(account => account.name === 'Vacation').balance, 150)
   assert.equal(accounts.find(account => account.name === 'Cash').balance, 252.5)
+  const daily = await ctx.call('GET', '/api/budgets?period=DAY', null, headers)
+  assert.equal(daily.status, 200)
+  assert.deepEqual(
+    daily.data.budgets
+      .map(budget => [budget.account.name, budget.category.name, budget.amount].join(':'))
+      .sort(),
+    ['Cash:Food:8', 'Main:Food:18', 'Main:Transport:8']
+  )
   const backup = (await ctx.call('GET', '/api/backup', null, headers)).data
-  assert.equal(backup.tables.Budget.length, 10)
+  assert.equal(backup.tables.Budget.length, 13)
   assert.equal((await ctx.call('POST', '/api/backup/preview', { backup }, headers)).status, 200)
 
   const rules = await ctx.call('GET', '/api/recurring', null, headers)

@@ -15,7 +15,13 @@ await withServer('local-future', async ctx => {
     const tomorrow = new Date(`${day}T00:00:00Z`)
     tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
     const payload = { amount: 77, type: 'Expense', categoryId: expense.id, date: day }
-    const headers = { 'X-Porkex-Time-Zone': zone }
+    const profile = await ctx.call('PUT', '/api/profile', { timeZone: zone })
+    assert.equal(profile.data.timeZone, zone)
+    // The opposite side of the date line cannot advance or rewind the user's day.
+    const headers = {
+      'X-Porkex-Time-Zone':
+        zone === 'Pacific/Kiritimati' ? 'Pacific/Pago_Pago' : 'Pacific/Kiritimati'
+    }
     const created = await ctx.call('POST', '/api/transactions', payload, headers)
     assert.equal(created.status, 201)
     const future = { ...payload, date: tomorrow.toISOString().slice(0, 10) }

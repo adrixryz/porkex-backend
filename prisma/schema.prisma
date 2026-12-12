@@ -24,6 +24,7 @@ model User {
   firstDayOfWeek     String              @default("MONDAY")
   decimalSeparator   String              @default(".")
   language           String              @default("en")
+  timeZone           String              @default("America/Lima")
   accounts           Account[]
   financialEdits     FinancialEdit[]
   balanceAdjustments BalanceAdjustment[]
